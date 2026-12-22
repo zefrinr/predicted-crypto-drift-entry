@@ -17,6 +17,8 @@ import os
 import shutil
 import sys
 import time
+import http.client
+import urllib.error
 import urllib.request
 
 BASE = "https://predicted.gg"
@@ -53,7 +55,7 @@ def http_json(url, key=None, body=None, method=None):
                 return json.load(resp)
         except Exception as exc:
             last = exc
-            if getattr(exc, "code", None) not in (429, 502, 503, 504) and not isinstance(exc, (ConnectionError, TimeoutError)):
+            if getattr(exc, "code", None) not in (429, 502, 503, 504) and not isinstance(exc, (ConnectionError, TimeoutError, http.client.IncompleteRead, urllib.error.URLError)):
                 raise
             time.sleep(5 * (attempt + 1))
     raise last
@@ -179,6 +181,27 @@ def cycle(key, state):
             continue
         state["entries"][symbol] = price
         held[symbol] = {"qty": qty, "avg_cost": price}
+    # Rotation: at most once per cycle, swap the weakest held symbol for a
+    # clearly stronger not-held one (momentum gap >= 1pp covers ~0.2% fees).
+    held_quoted = [(s, quotes[s][1]) for s in held if s in quotes]
+    fresh = [(s, m) for s, (pr, m) in quotes.items() if s not in held and m > 0]
+    if len(held) >= 3 and held_quoted and fresh:
+        worst_sym, worst_mom = min(held_quoted, key=lambda kv: kv[1])
+        best_sym, best_mom = max(fresh, key=lambda kv: kv[1])
+        if best_mom - worst_mom >= 0.01:
+            pos = held[worst_sym]
+            print(f"rotate sell {worst_sym} momentum={worst_mom:.3%} -> {best_sym} {best_mom:.3%}", flush=True)
+            try:
+                place_order(key, state, worst_sym, "sell", pos["qty"])
+                state["entries"].pop(worst_sym, None)
+                held.pop(worst_sym, None)
+                price = quotes[best_sym][0]
+                qty = equity * CONFIG["position_frac"] / price
+                place_order(key, state, best_sym, "buy", qty)
+                state["entries"][best_sym] = price
+                held[best_sym] = {"qty": qty, "avg_cost": price}
+            except Exception as exc:
+                print(f"rotation refused: {exc}", flush=True)
     save_state(state)
     print(f"cycle done equity={equity:.2f} held={sorted(held)}", flush=True)
 
