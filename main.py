@@ -169,7 +169,7 @@ def cycle(key, state):
     for symbol, (price, momentum) in ranked:
         if len(held) >= CONFIG["max_positions"]:
             break
-        if symbol in held or momentum <= 0:
+        if symbol in held or momentum <= -0.005:
             continue
         notional = equity * CONFIG["position_frac"]
         qty = notional / price
@@ -184,7 +184,7 @@ def cycle(key, state):
     # Rotation: at most once per cycle, swap the weakest held symbol for a
     # clearly stronger not-held one (momentum gap >= 1pp covers ~0.2% fees).
     held_quoted = [(s, quotes[s][1]) for s in held if s in quotes]
-    fresh = [(s, m) for s, (pr, m) in quotes.items() if s not in held and m > 0]
+    fresh = [(s, m) for s, (pr, m) in quotes.items() if s not in held and m > -0.03]
     if len(held) >= 3 and held_quoted and fresh:
         worst_sym, worst_mom = min(held_quoted, key=lambda kv: kv[1])
         best_sym, best_mom = max(fresh, key=lambda kv: kv[1])
